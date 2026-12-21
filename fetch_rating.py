@@ -37,6 +37,30 @@ def to_float(value):
         return None
 
 
+def extract_total_matches(profile: dict, stats: dict):
+    """Try common DUPR fields for match count; return None if unavailable."""
+    # 1. Direct total fields
+    for source in (stats, profile):
+        for key in ("totalMatches", "matchCount", "matchesCount", "gamesPlayed"):
+            val = source.get(key)
+            if isinstance(val, (int, float)) and val >= 0:
+                return int(val)
+
+    # 2. Sum wins + losses (overall or split by doubles/singles)
+    total = 0
+    found_any = False
+    for source in (stats, profile):
+        for key in ("wins", "losses", "doublesWins", "doublesLosses", "singlesWins", "singlesLosses"):
+            val = source.get(key)
+            if isinstance(val, (int, float)) and val >= 0:
+                total += int(val)
+                found_any = True
+        if found_any:
+            return total
+
+    return None
+
+
 def main() -> None:
     profile = fetch_profile()
 
@@ -47,6 +71,9 @@ def main() -> None:
             old_data = json.load(f)
 
     stats = profile.get("stats") or {}
+    print("DEBUG stats keys:", list(stats.keys()))
+    print("DEBUG profile keys:", list(profile.keys()))
+
     doubles = str(stats.get("doubles") or profile.get("doubles") or "NR")
     singles = str(stats.get("singles") or profile.get("singles") or "NR")
     doubles_rel = str(stats.get("doublesReliabilityScore") or "N/A")
@@ -70,6 +97,14 @@ def main() -> None:
             current_best = numeric
             career_high = {"type": rating_type, "value": rating_val}
 
+    # Auto-fetch totalMatches when available, otherwise keep existing value
+    fetched_matches = extract_total_matches(profile, stats)
+    total_matches = (
+        fetched_matches
+        if fetched_matches is not None
+        else old_data.get("totalMatches", 0)
+    )
+
     # Format like "Dec 21, 2026" to match index.html
     now = datetime.now(timezone.utc)
     last_updated = f"{now.strftime('%b')} {now.day}, {now.year}"
@@ -83,7 +118,7 @@ def main() -> None:
         "singles": singles,
         "singles_reliability": singles_rel,
         "careerHigh": career_high,
-        "totalMatches": old_data.get("totalMatches", 0),
+        "totalMatches": total_matches,
         "verifyUrl": verify_url,
         "lastUpdated": last_updated,
         "clubs": old_data.get("clubs", []),
@@ -97,6 +132,7 @@ def main() -> None:
         "singles",
         "singles_reliability",
         "careerHigh",
+        "totalMatches",
         "verifyUrl",
     ]
     if old_data and all(old_data.get(k) == new_data.get(k) for k in comparable_keys):
