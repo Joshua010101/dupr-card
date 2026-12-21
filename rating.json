@@ -1,17 +1,9 @@
 {
   "name": "Joshua Lloyd Ello",
+  "dupr_id": "",
   "doubles": "2.293",
+  "doubles_reliability": "40",
   "singles": "NR",
-  "careerHigh": {
-    "type": "doubles",
-    "value": "2.293"
-  },
-  "totalMatches": 18,
-  "verifyUrl": "https://dashboard.dupr.com/dashboard/player/6531147802",
-  "lastUpdated": "Dec 21, 2026",
-  "clubs": [
-    { "name": "NexxGen", "count": 5, "logo": "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcR-etQKV1VXOecAWct6oPEWU5KkAQYlABmo750hVgJAwbdy4DhDNdlfkw7y&s=10" },
-    { "name": "Cebu Pickleball Club", "count": 3, "logo": "" },
-    { "name": "Metro Rally Club", "count": 2, "logo": "" }
-  ]
+  "singles_reliability": "N/A",
+  "last_updated": "2026-12-21T15:29:07Z"
 }
