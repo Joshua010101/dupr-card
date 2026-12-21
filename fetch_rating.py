@@ -32,10 +32,17 @@ def fetch_profile(headers: dict) -> dict:
     raise RuntimeError(f"All profile endpoints failed. Last error: {last_error}")
 
 
+def to_float(value):
+    try:
+        return float(value)
+    except (TypeError, ValueError):
+        return None
+
+
 def fetch_match_history_stats(headers: dict, player_id):
-    """Fetch totalMatches and per-club match counts from /player/v1.0/{id}/history."""
+    """Fetch totalMatches, per-club match counts, and highest historical rating."""
     if not player_id:
-        return None, {}
+        return None, {}, None
 
     all_matches = []
     offset = 0
@@ -78,9 +85,12 @@ def fetch_match_history_stats(headers: dict, player_id):
             break
 
     if not all_matches and total_reported is None:
-        return None, {}
+        return None, {}, None
 
     club_counts = Counter()
+    best_type = None
+    best_val = -1.0
+
     for match in all_matches:
         if not isinstance(match, dict):
             continue
@@ -88,9 +98,40 @@ def fetch_match_history_stats(headers: dict, player_id):
         if club_name:
             club_counts[club_name] += 1
 
+        for team in (match.get("teams") or []):
+            if not isinstance(team, dict):
+                continue
+            pre = team.get("preMatchRatingAndImpact") or {}
+            for slot, suffix in (("player1", "1"), ("player2", "2")):
+                player = team.get(slot) or {}
+                if str(player.get("id")) != str(player_id):
+                    continue
+
+                post = player.get("postMatchRating") or {}
+                candidates = [
+                    ("doubles", post.get("doubles")),
+                    ("singles", post.get("singles")),
+                    ("doubles", pre.get(f"preMatchDoubleRatingPlayer{suffix}")),
+                    ("singles", pre.get(f"preMatchSingleRatingPlayer{suffix}")),
+                ]
+                for r_type, r_val in candidates:
+                    num = to_float(r_val)
+                    if num is not None and num > best_val:
+                        best_val = num
+                        best_type = r_type
+
+    history_high = (
+        {"type": best_type, "value": f"{best_val:.3f}"}
+        if best_type is not None
+        else None
+    )
+
     total_matches = total_reported if total_reported is not None else len(all_matches)
-    print(f"Fetched totalMatches={total_matches}, club_counts={dict(club_counts)}")
-    return total_matches, dict(club_counts)
+    print(
+        f"Fetched totalMatches={total_matches}, club_counts={dict(club_counts)}, "
+        f"history_high={history_high}"
+    )
+    return total_matches, dict(club_counts), history_high
 
 
 def fetch_clubs(headers: dict, club_match_counts: dict):
@@ -129,13 +170,6 @@ def fetch_clubs(headers: dict, club_match_counts: dict):
         return None
 
 
-def to_float(value):
-    try:
-        return float(value)
-    except (TypeError, ValueError):
-        return None
-
-
 def main() -> None:
     headers = get_headers()
     profile = fetch_profile(headers)
@@ -158,20 +192,25 @@ def main() -> None:
     if dupr_id and "dashboard.dupr.com/dashboard/player/" not in verify_url:
         verify_url = f"https://dashboard.dupr.com/dashboard/player/{dupr_id}"
 
-    career_high = old_data.get("careerHigh") or {"type": "doubles", "value": doubles}
-    current_best = to_float(career_high.get("value")) or -1.0
-    for rating_type, rating_val in (("doubles", doubles), ("singles", singles)):
-        numeric = to_float(rating_val)
-        if numeric is not None and numeric > current_best:
-            current_best = numeric
-            career_high = {"type": rating_type, "value": rating_val}
-
-    fetched_matches, club_match_counts = fetch_match_history_stats(headers, dupr_id)
+    fetched_matches, club_match_counts, history_high = fetch_match_history_stats(headers, dupr_id)
     total_matches = (
         fetched_matches
         if fetched_matches is not None
         else old_data.get("totalMatches", 0)
     )
+
+    career_high = old_data.get("careerHigh") or {"type": "doubles", "value": doubles}
+    current_best = to_float(career_high.get("value")) or -1.0
+
+    candidates = [("doubles", doubles), ("singles", singles)]
+    if history_high:
+        candidates.append((history_high["type"], history_high["value"]))
+
+    for rating_type, rating_val in candidates:
+        numeric = to_float(rating_val)
+        if numeric is not None and numeric > current_best:
+            current_best = numeric
+            career_high = {"type": rating_type, "value": rating_val}
 
     fetched_clubs = fetch_clubs(headers, club_match_counts)
     clubs = (
