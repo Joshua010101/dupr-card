@@ -65,86 +65,40 @@ def fetch_total_matches(headers: dict, player_id):
     return None
 
 
-def fetch_clubs(headers: dict, player_id):
-    """Fetch the user's DUPR clubs (name, count, logo)."""
-    endpoints = [
-        "/user/club/membership",
-        "/club/v1.0/my-clubs",
-    ]
-    if player_id:
-        endpoints.append(f"/player/v1.0/{player_id}/clubs")
+def fetch_clubs(headers: dict, player_id=None):
+    """Fetch the user's DUPR clubs (name, count, logo) from /club/roles/v1.0/all."""
+    endpoint = "/club/roles/v1.0/all"
+    try:
+        resp = requests.get(f"{BASE_URL}{endpoint}", headers=headers, timeout=15)
+        if resp.status_code != 200:
+            print(f"Club attempt failed: {endpoint} -> {resp.status_code}: {resp.text[:200]}")
+            return None
 
-    for endpoint in endpoints:
-        try:
-            resp = requests.get(f"{BASE_URL}{endpoint}", headers=headers, timeout=15)
-            if resp.status_code != 200:
-                print(f"Club attempt failed: {endpoint} -> {resp.status_code}")
+        payload = resp.json()
+        raw_clubs = payload.get("results") or payload.get("result") or []
+
+        clubs = []
+        for item in raw_clubs:
+            if not isinstance(item, dict):
+                continue
+            name = item.get("clubName") or item.get("name") or ""
+            if not name:
                 continue
 
-            payload = resp.json()
-            result = payload.get("result", payload)
+            logo = item.get("mediaUrl") or item.get("logoUrl") or ""
+            count = item.get("clubMemberCount") or item.get("memberCount") or 0
 
-            # Extract list of club entries from common response shapes
-            raw_clubs = []
-            if isinstance(result, list):
-                raw_clubs = result
-            elif isinstance(result, dict):
-                raw_clubs = (
-                    result.get("hits")
-                    or result.get("clubs")
-                    or result.get("content")
-                    or result.get("items")
-                    or []
-                )
+            clubs.append({
+                "name": name,
+                "count": int(count) if isinstance(count, (int, float)) else 0,
+                "logo": logo,
+            })
 
-            if raw_clubs:
-                print(f"DEBUG club sample from {endpoint}:", json.dumps(raw_clubs[0])[:500])
-
-            clubs = []
-            for item in raw_clubs:
-                if not isinstance(item, dict):
-                    continue
-                club_obj = item.get("club") if isinstance(item.get("club"), dict) else item
-                name = (
-                    club_obj.get("clubName")
-                    or club_obj.get("name")
-                    or item.get("clubName")
-                    or item.get("name")
-                    or ""
-                )
-                if not name:
-                    continue
-
-                logo = (
-                    club_obj.get("mediaUrl")
-                    or club_obj.get("logoUrl")
-                    or club_obj.get("imageUrl")
-                    or club_obj.get("avatarUrl")
-                    or item.get("mediaUrl")
-                    or ""
-                )
-                count = (
-                    club_obj.get("matchCount")
-                    or club_obj.get("totalMatches")
-                    or club_obj.get("memberCount")
-                    or club_obj.get("totalMembers")
-                    or item.get("matchCount")
-                    or item.get("memberCount")
-                    or 0
-                )
-
-                clubs.append({
-                    "name": name,
-                    "count": int(count) if isinstance(count, (int, float)) else 0,
-                    "logo": logo,
-                })
-
-            print(f"Fetched {len(clubs)} clubs from {endpoint}")
-            return clubs
-        except Exception as exc:
-            print(f"Club attempt error on {endpoint}: {exc}")
-
-    return None
+        print(f"Fetched {len(clubs)} club(s) from {endpoint}")
+        return clubs
+    except Exception as exc:
+        print(f"Club attempt error on {endpoint}: {exc}")
+        return None
 
 
 def to_float(value):
