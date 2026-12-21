@@ -25,9 +25,7 @@ jobs:
 
       - name: Fetch latest DUPR rating
         env:
-          DUPR_REFRESH_TOKEN: ${{ secrets.DUPR_REFRESH_TOKEN }}
-          DUPR_EMAIL: ${{ secrets.DUPR_EMAIL }}
-          DUPR_PASSWORD: ${{ secrets.DUPR_PASSWORD }}
+          DUPR_COOKIE: ${{ secrets.DUPR_COOKIE }}
         run: python fetch_rating.py
 
       - name: Commit and push if changed
