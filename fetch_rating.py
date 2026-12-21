@@ -28,19 +28,29 @@ def get_access_token() -> str:
     if not email or not password:
         raise RuntimeError("Missing DUPR_REFRESH_TOKEN or DUPR_EMAIL/DUPR_PASSWORD.")
 
+    headers = {
+        "Content-Type": "application/json",
+        "Accept": "application/json",
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
+    }
+
     resp = requests.post(
-        f"{BASE_URL}/auth/v1.0/login/",
+        f"{BASE_URL}/auth/v1.0/login",
         json={"email": email, "password": password},
+        headers=headers,
         timeout=15,
     )
-    resp.raise_for_status()
+    if not resp.ok:
+        print(f"Login failed ({resp.status_code}): {resp.text}")
+        resp.raise_for_status()
+
     data = resp.json()
     result = data.get("result", data)
     token = result.get("accessToken") or result.get("token")
     if not token:
         raise RuntimeError(f"Could not find access token in login response: {data.keys()}")
     return token
-
+    
 
 def fetch_profile(token: str) -> dict:
     headers = {"Authorization": f"Bearer {token}"}
