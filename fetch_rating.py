@@ -7,65 +7,31 @@ BASE_URL = "https://api.dupr.com"
 RATING_FILE = "rating.json"
 
 
-def get_access_token() -> str:
-    refresh_token = os.getenv("DUPR_REFRESH_TOKEN", "").strip()
-    if refresh_token:
-        resp = requests.get(
-            f"{BASE_URL}/auth/v1.0/refresh",
-            headers={"Authorization": f"Bearer {refresh_token}"},
-            timeout=15,
-        )
-        if resp.status_code == 200:
-            data = resp.json()
-            result = data.get("result", data)
-            token = result.get("accessToken") or result.get("token")
-            if token:
-                return token
-        print(f"Refresh token failed ({resp.status_code}), falling back to login...")
-
-    email = os.getenv("DUPR_EMAIL", "").strip()
-    password = os.getenv("DUPR_PASSWORD", "").strip()
-    if not email or not password:
-        raise RuntimeError("Missing DUPR_REFRESH_TOKEN or DUPR_EMAIL/DUPR_PASSWORD.")
+def fetch_profile() -> dict:
+    cookie = os.getenv("DUPR_COOKIE", "").strip()
+    if not cookie:
+        raise RuntimeError("Missing DUPR_COOKIE secret.")
 
     headers = {
-        "Content-Type": "application/json",
+        "Cookie": cookie,
         "Accept": "application/json",
         "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36",
     }
 
-    resp = requests.post(
-        f"{BASE_URL}/auth/v1.0/login",
-        json={"email": email, "password": password},
-        headers=headers,
-        timeout=15,
-    )
-    if not resp.ok:
-        print(f"Login failed ({resp.status_code}): {resp.text}")
-        resp.raise_for_status()
-
-    data = resp.json()
-    result = data.get("result", data)
-    token = result.get("accessToken") or result.get("token")
-    if not token:
-        raise RuntimeError(f"Could not find access token in login response: {data.keys()}")
-    return token
-    
-
-def fetch_profile(token: str) -> dict:
-    headers = {"Authorization": f"Bearer {token}"}
-    for endpoint in ("/user/v1.0/profile/", "/public/user/info"):
+    last_error = None
+    for endpoint in ("/user/v1.0/profile/", "/user/v1.0/profile", "/public/user/info"):
         resp = requests.get(f"{BASE_URL}{endpoint}", headers=headers, timeout=15)
         if resp.status_code == 200:
             data = resp.json()
             return data.get("result", data)
-    resp.raise_for_status()
-    return {}
+        last_error = f"{endpoint} -> {resp.status_code}: {resp.text[:200]}"
+        print(f"Attempt failed: {last_error}")
+
+    raise RuntimeError(f"All profile endpoints failed. Last error: {last_error}")
 
 
 def main() -> None:
-    token = get_access_token()
-    profile = fetch_profile(token)
+    profile = fetch_profile()
 
     stats = profile.get("stats") or {}
     doubles = stats.get("doubles") or profile.get("doubles") or "N/A"
@@ -83,7 +49,6 @@ def main() -> None:
         "last_updated": datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
     }
 
-    # Only overwrite if ratings or profile info actually changed
     if os.path.exists(RATING_FILE):
         with open(RATING_FILE, "r", encoding="utf-8") as f:
             old_data = json.load(f)
