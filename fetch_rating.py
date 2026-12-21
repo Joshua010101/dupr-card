@@ -1,5 +1,6 @@
 import json
 import os
+from collections import Counter
 from datetime import datetime, timezone
 import requests
 
@@ -31,42 +32,69 @@ def fetch_profile(headers: dict) -> dict:
     raise RuntimeError(f"All profile endpoints failed. Last error: {last_error}")
 
 
-def fetch_total_matches(headers: dict, player_id):
-    """Fetch total matches from DUPR match history endpoints."""
+def fetch_match_history_stats(headers: dict, player_id):
+    """Fetch totalMatches and per-club match counts from /player/v1.0/{id}/history."""
     if not player_id:
-        return None
+        return None, {}
 
-    endpoints = [
-        f"/player/v1.0/{player_id}/history?offset=0&limit=1",
-        f"/player/v1.0/{player_id}/history",
-        f"/match/v1.0/history?offset=0&limit=1",
-    ]
-    for endpoint in endpoints:
+    all_matches = []
+    offset = 0
+    limit = 25
+    total_reported = None
+
+    while True:
+        endpoint = f"/player/v1.0/{player_id}/history?offset={offset}&limit={limit}"
         try:
             resp = requests.get(f"{BASE_URL}{endpoint}", headers=headers, timeout=15)
-            if resp.status_code == 200:
-                payload = resp.json()
-                result = payload.get("result", payload)
-                if isinstance(result, dict):
-                    for key in ("total", "totalElements", "totalCount", "count"):
-                        val = result.get(key)
-                        if isinstance(val, (int, float)) and val >= 0:
-                            print(f"Fetched totalMatches={int(val)} from {endpoint}")
-                            return int(val)
-                    hits = result.get("hits")
-                    if isinstance(hits, list):
-                        print(f"Fetched totalMatches={len(hits)} (hits len) from {endpoint}")
-                        return len(hits)
-            else:
+            if resp.status_code != 200:
                 print(f"History attempt failed: {endpoint} -> {resp.status_code}")
+                break
+
+            payload = resp.json()
+            result = payload.get("result", payload)
+            if not isinstance(result, dict):
+                break
+
+            if total_reported is None:
+                for key in ("total", "totalElements", "totalCount", "count"):
+                    val = result.get(key)
+                    if isinstance(val, (int, float)) and val >= 0:
+                        total_reported = int(val)
+                        break
+
+            hits = result.get("hits") or []
+            if not isinstance(hits, list) or not hits:
+                break
+
+            all_matches.extend(hits)
+            offset += len(hits)
+
+            if total_reported is not None and offset >= total_reported:
+                break
+            if len(hits) < limit:
+                break
         except Exception as exc:
             print(f"History attempt error on {endpoint}: {exc}")
+            break
 
-    return None
+    if not all_matches and total_reported is None:
+        return None, {}
+
+    club_counts = Counter()
+    for match in all_matches:
+        if not isinstance(match, dict):
+            continue
+        club_name = (match.get("clubName") or "").strip()
+        if club_name:
+            club_counts[club_name] += 1
+
+    total_matches = total_reported if total_reported is not None else len(all_matches)
+    print(f"Fetched totalMatches={total_matches}, club_counts={dict(club_counts)}")
+    return total_matches, dict(club_counts)
 
 
-def fetch_clubs(headers: dict, player_id=None):
-    """Fetch the user's DUPR clubs (name, count, logo) from /club/roles/v1.0/all."""
+def fetch_clubs(headers: dict, club_match_counts: dict):
+    """Fetch clubs from /club/roles/v1.0/all and attach your personal match count per club."""
     endpoint = "/club/roles/v1.0/all"
     try:
         resp = requests.get(f"{BASE_URL}{endpoint}", headers=headers, timeout=15)
@@ -81,16 +109,16 @@ def fetch_clubs(headers: dict, player_id=None):
         for item in raw_clubs:
             if not isinstance(item, dict):
                 continue
-            name = item.get("clubName") or item.get("name") or ""
+            name = (item.get("clubName") or item.get("name") or "").strip()
             if not name:
                 continue
 
             logo = item.get("mediaUrl") or item.get("logoUrl") or ""
-            count = item.get("clubMemberCount") or item.get("memberCount") or 0
+            played_here = club_match_counts.get(name, 0)
 
             clubs.append({
                 "name": name,
-                "count": int(count) if isinstance(count, (int, float)) else 0,
+                "count": int(played_here),
                 "logo": logo,
             })
 
@@ -138,14 +166,14 @@ def main() -> None:
             current_best = numeric
             career_high = {"type": rating_type, "value": rating_val}
 
-    fetched_matches = fetch_total_matches(headers, dupr_id)
+    fetched_matches, club_match_counts = fetch_match_history_stats(headers, dupr_id)
     total_matches = (
         fetched_matches
         if fetched_matches is not None
         else old_data.get("totalMatches", 0)
     )
 
-    fetched_clubs = fetch_clubs(headers, dupr_id)
+    fetched_clubs = fetch_clubs(headers, club_match_counts)
     clubs = (
         fetched_clubs
         if fetched_clubs is not None
