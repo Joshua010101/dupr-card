@@ -65,6 +65,88 @@ def fetch_total_matches(headers: dict, player_id):
     return None
 
 
+def fetch_clubs(headers: dict, player_id):
+    """Fetch the user's DUPR clubs (name, count, logo)."""
+    endpoints = [
+        "/user/club/membership",
+        "/club/v1.0/my-clubs",
+    ]
+    if player_id:
+        endpoints.append(f"/player/v1.0/{player_id}/clubs")
+
+    for endpoint in endpoints:
+        try:
+            resp = requests.get(f"{BASE_URL}{endpoint}", headers=headers, timeout=15)
+            if resp.status_code != 200:
+                print(f"Club attempt failed: {endpoint} -> {resp.status_code}")
+                continue
+
+            payload = resp.json()
+            result = payload.get("result", payload)
+
+            # Extract list of club entries from common response shapes
+            raw_clubs = []
+            if isinstance(result, list):
+                raw_clubs = result
+            elif isinstance(result, dict):
+                raw_clubs = (
+                    result.get("hits")
+                    or result.get("clubs")
+                    or result.get("content")
+                    or result.get("items")
+                    or []
+                )
+
+            if raw_clubs:
+                print(f"DEBUG club sample from {endpoint}:", json.dumps(raw_clubs[0])[:500])
+
+            clubs = []
+            for item in raw_clubs:
+                if not isinstance(item, dict):
+                    continue
+                club_obj = item.get("club") if isinstance(item.get("club"), dict) else item
+                name = (
+                    club_obj.get("clubName")
+                    or club_obj.get("name")
+                    or item.get("clubName")
+                    or item.get("name")
+                    or ""
+                )
+                if not name:
+                    continue
+
+                logo = (
+                    club_obj.get("mediaUrl")
+                    or club_obj.get("logoUrl")
+                    or club_obj.get("imageUrl")
+                    or club_obj.get("avatarUrl")
+                    or item.get("mediaUrl")
+                    or ""
+                )
+                count = (
+                    club_obj.get("matchCount")
+                    or club_obj.get("totalMatches")
+                    or club_obj.get("memberCount")
+                    or club_obj.get("totalMembers")
+                    or item.get("matchCount")
+                    or item.get("memberCount")
+                    or 0
+                )
+
+                clubs.append({
+                    "name": name,
+                    "count": int(count) if isinstance(count, (int, float)) else 0,
+                    "logo": logo,
+                })
+
+            print(f"Fetched {len(clubs)} clubs from {endpoint}")
+            return clubs
+        except Exception as exc:
+            print(f"Club attempt error on {endpoint}: {exc}")
+
+    return None
+
+
 def to_float(value):
     try:
         return float(value)
@@ -109,6 +191,13 @@ def main() -> None:
         else old_data.get("totalMatches", 0)
     )
 
+    fetched_clubs = fetch_clubs(headers, dupr_id)
+    clubs = (
+        fetched_clubs
+        if fetched_clubs is not None
+        else old_data.get("clubs", [])
+    )
+
     now = datetime.now(timezone.utc)
     last_updated = f"{now.strftime('%b')} {now.day}, {now.year}"
 
@@ -124,7 +213,7 @@ def main() -> None:
         "totalMatches": total_matches,
         "verifyUrl": verify_url,
         "lastUpdated": last_updated,
-        "clubs": old_data.get("clubs", []),
+        "clubs": clubs,
     }
 
     comparable_keys = [
@@ -137,6 +226,7 @@ def main() -> None:
         "careerHigh",
         "totalMatches",
         "verifyUrl",
+        "clubs",
     ]
     if old_data and all(old_data.get(k) == new_data.get(k) for k in comparable_keys):
         print("No rating change detected. Leaving rating.json untouched.")
